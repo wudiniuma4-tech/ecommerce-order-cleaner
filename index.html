@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>清账台 — 电商订单批量清洗与对账报表工具</title>
+  <link rel="stylesheet" href="styles.css" />
+  <!-- 可选增强：在线时启用 SheetJS 支持直接读写 .xlsx Excel 工作簿；离线时自动降级为原生 CSV/Excel XML -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-brand">
+      <span class="brand-mark" aria-hidden="true">清</span>
+      <div class="brand-text">
+        <h1>清账台</h1>
+        <p>电商多平台订单批量清洗、自动对账与报表生成</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <button type="button" id="btnLoadSample" class="btn btn-secondary">
+        载入模拟脏数据
+      </button>
+      <button type="button" id="btnReset" class="btn btn-ghost" disabled>
+        清空数据
+      </button>
+      <div class="export-group">
+        <button type="button" id="btnExportWorkbook" class="btn btn-primary" disabled>
+          导出完整报表
+        </button>
+        <button type="button" id="btnExportValidCsv" class="btn btn-secondary" disabled>
+          导出有效明细
+        </button>
+        <button type="button" id="btnExportAnomalyCsv" class="btn btn-secondary" disabled>
+          导出异常清单
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workbench">
+    <!-- 左侧控制栏：导入、映射、清洗规则 -->
+    <aside class="rail" aria-label="数据导入与规则配置">
+      <section class="rail-section">
+        <div class="section-head">
+          <h2>1. 导入订单表</h2>
+          <span id="fileCountTag" class="count-pill">0 个文件</span>
+        </div>
+
+        <label class="dropzone" id="dropzone" for="fileInput">
+          <input
+            type="file"
+            id="fileInput"
+            multiple
+            accept=".csv,.tsv,.txt,.xlsx,.xls"
+          />
+          <span class="dropzone-title">拖入或选择多个订单表格</span>
+          <span class="dropzone-hint">
+            支持 CSV（自动兼容 UTF-8 / GBK 防乱码）与 Excel（.xlsx / .xls），可跨平台合并导入
+          </span>
+        </label>
+
+        <ul id="fileList" class="file-list" aria-live="polite"></ul>
+      </section>
+
+      <section class="rail-section">
+        <div class="section-head">
+          <h2>2. 字段映射核对</h2>
+          <select id="mappingFileSelect" class="compact-select" aria-label="选择要配置映射的文件" disabled>
+            <option value="">暂无文件</option>
+          </select>
+        </div>
+        <p class="section-desc">
+          自动适配淘宝、抖音、拼多多等不同表头；如识别有偏差，可手动修正后立即重算。
+        </p>
+        <div id="mappingContainer" class="mapping-grid">
+          <div class="rail-empty">导入表格后显示列映射关系</div>
+        </div>
+      </section>
+
+      <section class="rail-section">
+        <div class="section-head">
+          <h2>3. 清洗规则</h2>
+        </div>
+        <div class="rules-list">
+          <label class="rule-item">
+            <input type="checkbox" id="ruleDeduplicate" checked />
+            <div>
+              <strong>按订单号自动去重</strong>
+              <span>保留首次出现的记录，重复行转入异常核查单</span>
+            </div>
+          </label>
+          <label class="rule-item">
+            <input type="checkbox" id="ruleExcludeRefunded" checked />
+            <div>
+              <strong>分离退款与取消订单</strong>
+              <span>状态含退款、退货、关闭的订单不计入有效实收</span>
+            </div>
+          </label>
+          <label class="rule-item">
+            <input type="checkbox" id="ruleExcludeTest" checked />
+            <div>
+              <strong>过滤内部测试单</strong>
+              <span>自动剔除单号、商品名或备注含“测试/test”的记录</span>
+            </div>
+          </label>
+          <label class="rule-item">
+            <input type="checkbox" id="ruleTrimSpace" checked />
+            <div>
+              <strong>清理首尾空格与隐形字符</strong>
+              <span>去除导出表常见的多余空白、全角空格和 BOM 字符</span>
+            </div>
+          </label>
+        </div>
+      </section>
+    </aside>
+
+    <!-- 右侧主工作区 -->
+    <section class="workspace" aria-label="对账结果与运营报表">
+      <div id="toastBanner" class="toast-banner" role="status" aria-live="polite" hidden></div>
+
+      <!-- 空状态引导 -->
+      <div id="emptyState" class="empty-state">
+        <div class="empty-ledger">
+          <h2>交付前自动清洗并核对每一笔订单</h2>
+          <p>
+            拖入不同平台导出的订单表格，系统会自动完成字段对齐、货币符号与日期清洗、重复与异常拦截，并执行行数守恒与多维总额对账。
+          </p>
+          <div class="empty-actions">
+            <button type="button" id="btnEmptySample" class="btn btn-primary">
+              载入双平台模拟脏数据体验
+            </button>
+            <button type="button" id="btnEmptyUpload" class="btn btn-secondary">
+              选择本地订单表格
+            </button>
+          </div>
+          <dl class="empty-checklist">
+            <div>
+              <dt>模拟数据包含的典型脏场景</dt>
+              <dd>淘宝 + 抖音两份不同表头 CSV、千分位逗号金额、人民币符号、重复导出订单、退款与关闭单、缺失订单号、负数金额、非法日期与内部测试单。</dd>
+            </div>
+            <div>
+              <dt>数据安全说明</dt>
+              <dd>所有解析与计算均在浏览器本地完成，订单数据不会上传至任何第三方服务器。</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+
+      <!-- 有数据时的主报表区 -->
+      <div id="reportStage" class="report-stage" hidden>
+        <!-- 标志性视觉焦点：交付前数据守恒对账条 -->
+        <section id="reconcileBar" class="reconcile-bar" aria-label="交付前数据对账核验">
+          <div class="reconcile-left">
+            <span id="reconcileSeal" class="reconcile-seal">对账通过</span>
+            <div class="reconcile-equation">
+              <div class="equation-label">行数守恒核对</div>
+              <div id="reconcileRowFormula" class="mono-line"></div>
+            </div>
+          </div>
+          <div class="reconcile-right">
+            <div class="equation-label">多维汇总金额校验</div>
+            <div id="reconcileAmountFormula" class="mono-line"></div>
+          </div>
+        </section>
+
+        <!-- 核心经营指标条（细线表格式排布） -->
+        <section class="kpi-strip" aria-label="核心汇总指标">
+          <div class="kpi-cell">
+            <span class="kpi-label">有效成交总额</span>
+            <strong id="kpiValidAmount" class="kpi-value mono">¥0.00</strong>
+            <span id="kpiValidOrdersSub" class="kpi-sub">有效 0 单 / 0 件</span>
+          </div>
+          <div class="kpi-cell">
+            <span class="kpi-label">平均客单价</span>
+            <strong id="kpiAvgOrder" class="kpi-value mono">¥0.00</strong>
+            <span class="kpi-sub">有效总额 ÷ 有效单数</span>
+          </div>
+          <div class="kpi-cell">
+            <span class="kpi-label">已分离退款/取消额</span>
+            <strong id="kpiRefundAmount" class="kpi-value mono">¥0.00</strong>
+            <span id="kpiRefundCountSub" class="kpi-sub">共 0 单未计入实收</span>
+          </div>
+          <div class="kpi-cell">
+            <span class="kpi-label">拦截异常与剔除行</span>
+            <strong id="kpiAnomalyCount" class="kpi-value mono">0</strong>
+            <span id="kpiAnomalySub" class="kpi-sub">格式异常 0 / 重复 0</span>
+          </div>
+        </section>
+
+        <!-- 视图标签页 -->
+        <nav class="tab-bar" role="tablist" aria-label="报表视图切换">
+          <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="summary">
+            汇总报表
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="valid">
+            有效明细 <span id="tabValidBadge" class="tab-count">0</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="anomalies">
+            异常核查 <span id="tabAnomalyBadge" class="tab-count is-warn">0</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="logs">
+            运行日志 <span id="tabLogBadge" class="tab-count">0</span>
+          </button>
+        </nav>
+
+        <!-- Tab 1: 汇总报表 -->
+        <div id="panel-summary" class="tab-panel" role="tabpanel">
+          <div class="summary-grid">
+            <section class="ledger-block">
+              <div class="block-head">
+                <h3>按销售渠道汇总</h3>
+                <span class="block-meta">按有效实付倒序</span>
+              </div>
+              <div id="channelSummaryTable" class="table-wrap"></div>
+            </section>
+
+            <section class="ledger-block">
+              <div class="block-head">
+                <h3>按商品品类汇总</h3>
+                <span class="block-meta">含实付金额占比</span>
+              </div>
+              <div id="categorySummaryTable" class="table-wrap"></div>
+            </section>
+          </div>
+
+          <section class="ledger-block">
+            <div class="block-head">
+              <h3>每日有效成交趋势</h3>
+              <span class="block-meta">按清洗后的标准下单日期统计</span>
+            </div>
+            <div id="dailyTrendChart" class="trend-chart"></div>
+          </section>
+
+          <section class="ledger-block">
+            <div class="block-head">
+              <h3>热销商品排行（Top 10）</h3>
+              <span class="block-meta">按商品实付总额排序</span>
+            </div>
+            <div id="productSummaryTable" class="table-wrap"></div>
+          </section>
+        </div>
+
+        <!-- Tab 2: 有效明细 -->
+        <div id="panel-valid" class="tab-panel" role="tabpanel" hidden>
+          <div class="panel-toolbar">
+            <input
+              type="search"
+              id="validSearchInput"
+              class="search-input"
+              placeholder="搜索订单号、商品名称、品类或渠道…"
+              aria-label="搜索有效订单明细"
+            />
+            <select id="validChannelFilter" class="compact-select" aria-label="按渠道筛选">
+              <option value="">全部渠道</option>
+            </select>
+            <span id="validFilterSummary" class="toolbar-meta"></span>
+          </div>
+          <div id="validOrdersTable" class="table-wrap"></div>
+        </div>
+
+        <!-- Tab 3: 异常核查 -->
+        <div id="panel-anomalies" class="tab-panel" role="tabpanel" hidden>
+          <div class="panel-toolbar">
+            <div id="anomalyFilterPills" class="filter-pills" role="group" aria-label="按异常类型筛选"></div>
+            <span id="anomalyFilterSummary" class="toolbar-meta"></span>
+          </div>
+          <div id="anomaliesTable" class="table-wrap"></div>
+        </div>
+
+        <!-- Tab 4: 运行日志 -->
+        <div id="panel-logs" class="tab-panel" role="tabpanel" hidden>
+          <div class="panel-toolbar">
+            <span class="toolbar-meta">记录每次文件编码探测、表头映射、规则命中及对账校验步骤，便于排查异常。</span>
+          </div>
+          <div id="logsContainer" class="log-sheet"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="src/processor.js"></script>
+  <script src="src/sample-data.js"></script>
+  <script src="src/app.js"></script>
+</body>
+</html>
