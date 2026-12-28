@@ -112,6 +112,42 @@ runTest('5. 关闭去重和退款过滤开关后，规则应实时生效且仍�
   assert.strictEqual(result.reconciliation.passed, true);
 });
 
+runTest('6. 跨文件重复订单号（含首尾空格）与浮点数精度累加（0.1 + 0.2）边界测试', function () {
+  const ds1 = OrderProcessor.createDatasetFromRows('batch1.csv', [
+    ['订单号', '日期', '实付金额', '数量'],
+    ['ORD-9001', '2026-12-06', '0.10', '1'],
+    ['ORD-9002', '2026-12-06', '0.20', '1']
+  ]);
+  const ds2 = OrderProcessor.createDatasetFromRows('batch2.csv', [
+    ['订单编号', '下单时间', '买家实付', '件数'],
+    [' ORD-9001 ', '2026-12-06', '0.10', '1'],
+    ['ORD-9003', '2026-12-06', '0', '2件'] // 0元赠品单允许有效
+  ]);
+
+  const result = OrderProcessor.processDatasets([ds1, ds2]);
+  assert.strictEqual(result.metrics.validOrderCount, 3);
+  assert.strictEqual(result.metrics.duplicateCount, 1);
+  // 0.1 + 0.2 必须精确等于 0.3，不能出现 0.30000000000000004
+  assert.strictEqual(result.metrics.validAmount, 0.3);
+  assert.strictEqual(result.reconciliation.passed, true);
+});
+
+runTest('7. Excel 序列日期与 Date 对象输入边界测试', function () {
+  // Excel 序列号 46023 对应 2026-01-01
+  assert.strictEqual(OrderProcessor.parseDateToYMD(46023), '2026-01-01');
+  assert.strictEqual(OrderProcessor.parseDateToYMD(new Date('2026-12-28T00:00:00Z')), '2026-12-28');
+  assert.strictEqual(OrderProcessor.parseDateToYMD('20261228'), '2026-12-28');
+});
+
+runTest('8. CSV 导出应包含 UTF-8 BOM 并正确转义逗号与双引号', function () {
+  const csv = OrderProcessor.toCSVString(
+    ['订单号', '备注'],
+    [['A01', '含逗号,和"双引号"的备注']]
+  );
+  assert.strictEqual(csv.charCodeAt(0), 0xFEFF);
+  assert.ok(csv.indexOf('"含逗号,和""双引号""的备注"') !== -1);
+});
+
 if (!process.exitCode) {
-  console.log('\n全部 ' + passedCount + ' 项核心测试通过！');
+  console.log('\n全部 ' + passedCount + ' 项核心与边界测试通过！');
 }

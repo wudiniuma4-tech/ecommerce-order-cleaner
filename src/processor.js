@@ -231,6 +231,11 @@
   function parseDateToYMD(rawValue) {
     if (rawValue === null || rawValue === undefined || rawValue === '') return '';
 
+    // JavaScript Date 对象（部分 Excel 解析库会直接返回 Date 实例）
+    if (rawValue instanceof Date && !isNaN(rawValue.getTime())) {
+      return formatDateUTC(rawValue);
+    }
+
     // Excel 序列日期（例如 46020）
     if (typeof rawValue === 'number' && rawValue > 20000 && rawValue < 80000) {
       const utcDays = Math.floor(rawValue - 25569);
