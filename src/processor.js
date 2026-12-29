@@ -1,11 +1,3 @@
-/**
- * 电商订单批量清洗、对账与汇总核心引擎 (src/processor.js)
- *
- * 设计说明：
- * - 整个模块采用“纯函数”思路：输入原始表格文本或二维数组，输出清洗结果、汇总报表、异常清单和运行日志。
- * - 同时兼容浏览器（挂载到 window.OrderProcessor）和 Node.js（module.exports），
- *   因此同一份代码既能在网页里直接跑，也能在命令行用 `node tests/processor.test.js` 做自动化测试。
- */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -15,10 +7,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  /**
-   * 常见电商平台（淘宝/天猫、抖音、拼多多、小红书等）的表头别名词典
-   * 作用：不同平台导出的列名不一样，导入时自动匹配到统一的标准字段
-   */
+  // 多个列名都能精确匹配同一字段时，取表中靠左的一列。
   const FIELD_ALIASES = {
     orderId: ['订单号', '订单编号', '主订单编号', '平台订单号', '单号', 'order_id', 'orderid', 'order id'],
     orderDate: ['下单时间', '付款时间', '成交时间', '订单日期', '创建日期', '日期', 'order_date', 'date', 'created_at'],
@@ -31,9 +20,6 @@
     remark: ['备注', '运营备注', '卖家备注', '买家留言', 'remark', 'note']
   };
 
-  /**
-   * 标准字段中文名定义（用于前端字段映射下拉框和导出表头）
-   */
   const FIELD_LABELS = {
     orderId: '订单号（必填）',
     orderDate: '下单日期（必填）',
@@ -46,21 +32,12 @@
     remark: '备注'
   };
 
-  /**
-   * 识别为“退款/取消/关闭”状态的关键词
-   */
   const REFUND_OR_CANCEL_KEYWORDS = [
     '退款', '退货', '已取消', '交易关闭', '已关闭', '作废', '售后完成', 'refund', 'cancel', 'closed'
   ];
 
-  /**
-   * 识别为“测试单/刷单”的关键词
-   */
   const TEST_ORDER_KEYWORDS = ['测试', 'test', '内部测试', '演示单'];
 
-  /**
-   * 默认清洗规则配置
-   */
   const DEFAULT_RULES = {
     deduplicate: true,         // 按订单号去重（保留首条，重复项记入异常清单）
     excludeRefunded: true,     // 将退款/取消单从有效成交中分离
@@ -68,9 +45,6 @@
     trimWhitespace: true       // 清理首尾空格及全角/不可见空白字符
   };
 
-  /**
-   * 清理字符串首尾空白与零宽字符
-   */
   function cleanText(value, shouldTrim) {
     if (value === null || value === undefined) return '';
     let str = String(value).replace(/[\u200B-\u200D\uFEFF]/g, '');
@@ -80,18 +54,13 @@
     return str;
   }
 
-  /**
-   * RFC-4180 兼容的 CSV 解析器
-   * 支持：双引号包裹、字段内逗号、双引号转义 ("")、CRLF/LF 换行、自动识别逗号或制表符分隔
-   */
+  // 分隔符取自首行。引号内的逗号和换行属于字段内容。
   function parseCSVText(text) {
     if (!text || typeof text !== 'string') return [];
 
-    // 去除 UTF-8 BOM 头
     const normalized = text.replace(/^\uFEFF/, '');
     if (!normalized.trim()) return [];
 
-    // 检测第一行分隔符（逗号 vs 制表符）
     const firstLine = normalized.split(/\r?\n/, 1)[0] || '';
     const commaCount = (firstLine.match(/,/g) || []).length;
     const tabCount = (firstLine.match(/\t/g) || []).length;
@@ -138,13 +107,11 @@
       }
     }
 
-    // 补上最后一行
     if (currentField.length > 0 || currentRow.length > 0) {
       currentRow.push(currentField);
       rows.push(currentRow);
     }
 
-    // 过滤全空行
     return rows.filter(function (row) {
       return row.some(function (cell) {
         return cleanText(cell, true) !== '';
@@ -152,11 +119,7 @@
     });
   }
 
-  /**
-   * 自动根据表头数组推断标准字段映射
-   * @param {string[]} headers 表头列表
-   * @returns {Object} 例如 { orderId: '订单编号', amount: '买家实付', ... }
-   */
+  // 优先匹配完整列名，找不到时再按包含关系匹配。
   function detectColumnMapping(headers) {
     const mapping = {};
     const cleanedHeaders = (headers || []).map(function (h) {
@@ -165,7 +128,6 @@
 
     Object.keys(FIELD_ALIASES).forEach(function (fieldKey) {
       const aliases = FIELD_ALIASES[fieldKey];
-      // 优先精确匹配（忽略大小写）
       let matched = cleanedHeaders.find(function (header) {
         const lower = header.toLowerCase();
         return aliases.some(function (alias) {
@@ -173,7 +135,6 @@
         });
       });
 
-      // 其次模糊包含匹配
       if (!matched) {
         matched = cleanedHeaders.find(function (header) {
           const lower = header.toLowerCase();
@@ -189,10 +150,6 @@
     return mapping;
   }
 
-  /**
-   * 金额清洗：支持 ¥ / ￥ / $ / 元 / 千分位逗号 / 前后空格
-   * 例如 "¥1,299.50元" -> 1299.5；无法解析则返回 NaN
-   */
   function parseAmount(rawValue) {
     if (typeof rawValue === 'number') {
       return Number.isFinite(rawValue) ? rawValue : NaN;
@@ -208,9 +165,7 @@
     return Number(stripped);
   }
 
-  /**
-   * 数量清洗：支持 "2件"、"3" 等格式；空值默认按 1 处理（并在调用方记录），非法负值/非数字返回 NaN
-   */
+  // 没有填写数量的订单按一件计算。
   function parseQuantity(rawValue) {
     if (typeof rawValue === 'number') {
       return Number.isInteger(rawValue) ? rawValue : Math.round(rawValue);
@@ -224,19 +179,15 @@
     return parseInt(stripped, 10);
   }
 
-  /**
-   * 日期清洗：支持 YYYY-MM-DD、YYYY/MM/DD、YYYY.MM.DD、带时分秒时间戳、以及 Excel 序列日期
-   * 返回标准 "YYYY-MM-DD" 字符串，无法解析返回 ""
-   */
+  // 日期统一为 YYYY-MM-DD，解析失败返回空字符串。
   function parseDateToYMD(rawValue) {
     if (rawValue === null || rawValue === undefined || rawValue === '') return '';
 
-    // JavaScript Date 对象（部分 Excel 解析库会直接返回 Date 实例）
     if (rawValue instanceof Date && !isNaN(rawValue.getTime())) {
       return formatDateUTC(rawValue);
     }
 
-    // Excel 序列日期（例如 46020）
+    // 1970-01-01 对应 Excel 1900 日期系统中的序号 25569。
     if (typeof rawValue === 'number' && rawValue > 20000 && rawValue < 80000) {
       const utcDays = Math.floor(rawValue - 25569);
       const dt = new Date(utcDays * 86400 * 1000);
@@ -248,7 +199,6 @@
     const text = cleanText(rawValue, true);
     if (!text) return '';
 
-    // 常见中文/斜杠/横杠格式：2026-12-05 14:22:00 / 2026/12/5 / 2026.12.05 / 2026年12月5日
     const match = text.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/);
     if (match) {
       const year = parseInt(match[1], 10);
@@ -266,7 +216,6 @@
       return '';
     }
 
-    // 8位纯数字格式：20261205
     const compact = text.match(/^(\d{4})(\d{2})(\d{2})$/);
     if (compact) {
       const year = parseInt(compact[1], 10);
@@ -302,10 +251,7 @@
     );
   }
 
-  /**
-   * 金额精度四舍五入（避免 JS 浮点数 0.1 + 0.2 = 0.30000000000000004 问题）
-   * 工程做法：内部用“分（整数）”汇总，展示时再转回元
-   */
+  // 按分累计，展示时再换算成元。
   function toCents(amount) {
     return Math.round(amount * 100);
   }
@@ -314,9 +260,6 @@
     return Number((cents / 100).toFixed(2));
   }
 
-  /**
-   * 判断是否包含某组关键词（忽略大小写）
-   */
   function matchesKeywords(text, keywords) {
     if (!text) return false;
     const lower = text.toLowerCase();
@@ -325,9 +268,6 @@
     });
   }
 
-  /**
-   * 将二维表格（第一行为表头）转换为带来源信息的标准化数据集对象
-   */
   function createDatasetFromRows(fileName, rows, encodingInfo) {
     if (!rows || rows.length === 0) {
       return {
@@ -372,9 +312,6 @@
     };
   }
 
-  /**
-   * 从文件名猜测默认销售渠道（当表里缺少“渠道”列时兜底）
-   */
   function inferChannelFromFileName(fileName) {
     const lower = (fileName || '').toLowerCase();
     if (lower.indexOf('taobao') !== -1 || lower.indexOf('淘宝') !== -1 || lower.indexOf('天猫') !== -1) {
@@ -392,12 +329,7 @@
     return '未标注渠道';
   }
 
-  /**
-   * 核心执行函数：对多个数据集执行映射、清洗、异常拦截、对账校验与多维汇总
-   *
-   * @param {Array} datasets 由 createDatasetFromRows 生成的数组，每个元素可携带自定义 mapping
-   * @param {Object} userRules 清洗规则开关
-   */
+  // 按文件和行的顺序处理。每行只归入一个类别。
   function processDatasets(datasets, userRules) {
     const rules = Object.assign({}, DEFAULT_RULES, userRules || {});
     const logs = [];
@@ -406,7 +338,7 @@
     const validOrders = [];
     const duplicateOrders = [];
     const excludedOrders = []; // 退款 / 取消 / 测试单
-    const invalidOrders = [];  // 脏数据（缺订单号、非法金额、非法日期等）
+    const invalidOrders = [];  // 格式错误
 
     let totalInputRows = 0;
 
@@ -419,7 +351,7 @@
     }
 
     if (!datasets || datasets.length === 0) {
-      addLog('WARN', '初始化', '当前没有已导入的数据表。');
+      addLog('WARN', '初始化', '尚未导入文件。');
     }
 
     (datasets || []).forEach(function (ds) {
@@ -441,15 +373,15 @@
           '字段映射',
           '「' + ds.fileName + '」未匹配到必填列：' +
             missingRequired.map(function (k) { return FIELD_LABELS[k]; }).join('、') +
-            '，请在左侧手动指定映射列。'
+            '，请在左侧选择对应列。'
         );
       } else {
         addLog(
           'INFO',
           '字段映射',
-          '「' + ds.fileName + '」自动映射完成：订单号→[' + mapping.orderId +
-            ']，日期→[' + mapping.orderDate +
-            ']，金额→[' + mapping.amount + ']。'
+          '「' + ds.fileName + '」订单号 [' + mapping.orderId +
+            ']，日期 [' + mapping.orderDate +
+            ']，金额 [' + mapping.amount + ']。'
         );
       }
 
@@ -493,7 +425,7 @@
           remark: remark
         };
 
-        // 1. 基础字段合法性校验（最优先拦截脏数据）
+        // 先检查格式，避免无效记录占用订单号。
         const errors = [];
         if (!orderId) {
           errors.push('缺失订单号');
@@ -502,7 +434,7 @@
           errors.push('下单日期格式无法识别（原值：' + (baseRecord.rawDate || '空') + '）');
         }
         if (Number.isNaN(amount)) {
-          errors.push('实付金额非合法数字（原值：' + (baseRecord.rawAmount || '空') + '）');
+          errors.push('实付金额不是数字（原值：' + (baseRecord.rawAmount || '空') + '）');
         } else if (amount < 0) {
           errors.push('实付金额为负数（' + amount + '）');
         }
@@ -518,7 +450,6 @@
           return;
         }
 
-        // 2. 订单号去重校验
         if (rules.deduplicate && seenOrderIds.has(orderId)) {
           const firstSeen = seenOrderIds.get(orderId);
           duplicateOrders.push(Object.assign({}, baseRecord, {
@@ -529,7 +460,6 @@
         }
         seenOrderIds.set(orderId, { sourceFile: entry.__sourceFile, sourceRow: entry.__sourceRow });
 
-        // 3. 过滤测试单
         if (
           rules.excludeTestOrders &&
           (matchesKeywords(orderId, TEST_ORDER_KEYWORDS) ||
@@ -538,26 +468,23 @@
         ) {
           excludedOrders.push(Object.assign({}, baseRecord, {
             issueType: '内部测试单',
-            reason: '命中测试单规则（订单号/商品名/备注含测试字样），已从有效成交剔除'
+            reason: '订单号、商品名或备注含测试关键词'
           }));
           return;
         }
 
-        // 4. 分离退款/取消单
         if (rules.excludeRefunded && matchesKeywords(status, REFUND_OR_CANCEL_KEYWORDS)) {
           excludedOrders.push(Object.assign({}, baseRecord, {
             issueType: '退款/取消单',
-            reason: '订单状态为「' + status + '」，已单独统计退款额，不计入有效实收'
+            reason: '订单状态为「' + status + '」，不计入实收'
           }));
           return;
         }
 
-        // 5. 全部通过，进入有效订单集合
         validOrders.push(baseRecord);
       });
     });
 
-    // 汇总计算（全部使用整数“分”累加，杜绝浮点误差）
     const totalValidCents = validOrders.reduce(function (sum, item) {
       return sum + item.amountCents;
     }, 0);
@@ -577,7 +504,7 @@
     const byDate = aggregateByKey(validOrders, 'orderDate', totalValidCents, true);
     const byProduct = aggregateByKey(validOrders, 'productName', totalValidCents);
 
-    // 交付前自动对账校验（数据守恒 + 汇总总额一致）
+    // 分别核对输入行数和各分组的金额合计。
     const accountedRows =
       validOrders.length + duplicateOrders.length + excludedOrders.length + invalidOrders.length;
     const channelSumCents = byChannel.reduce(function (s, r) { return s + r.amountCents; }, 0);
@@ -611,9 +538,9 @@
       reconciliation.passed ? 'OK' : 'ERROR',
       '清洗与对账',
       '处理完成：原始 ' + totalInputRows + ' 行 → 有效 ' + validOrders.length +
-        ' 行，重复 ' + duplicateOrders.length + ' 行，退款/测试剔除 ' + excludedOrders.length +
-        ' 行，格式异常 ' + invalidOrders.length + ' 行。对账核验：' +
-        (reconciliation.passed ? '通过（行数守恒且多维汇总分毫不差）' : '未通过，请排查！')
+        ' 行，重复 ' + duplicateOrders.length + ' 行，退款、取消或测试单 ' + excludedOrders.length +
+        ' 行，格式异常 ' + invalidOrders.length + ' 行。核对结果：' +
+        (reconciliation.passed ? '行数和汇总金额一致' : '行数或汇总金额不符')
     );
 
     return {
@@ -647,9 +574,6 @@
     };
   }
 
-  /**
-   * 通用分组聚合函数
-   */
   function aggregateByKey(orders, keyName, totalCents, sortByKeyAsc) {
     const map = new Map();
     orders.forEach(function (order) {
@@ -693,9 +617,7 @@
     return list;
   }
 
-  /**
-   * 将二维数组转为带 UTF-8 BOM 的 CSV 文本（Windows Excel/WPS 打开不乱码）
-   */
+  // 加上 BOM，便于 Windows 版 Excel 识别 UTF-8。
   function toCSVString(headers, rows) {
     function escapeCell(val) {
       const str = val === null || val === undefined ? '' : String(val);

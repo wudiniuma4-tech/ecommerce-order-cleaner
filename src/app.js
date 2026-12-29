@@ -1,13 +1,8 @@
-/**
- * 清账台前端交互控制逻辑 (src/app.js)
- * 职责：文件读取（UTF-8/GBK/Excel）、界面渲染、实时规则联动、报表导出
- */
 (function () {
   'use strict';
 
   const P = window.OrderProcessor;
 
-  // 应用状态集中管理（类似 C 语言里的全局状态结构体）
   const state = {
     datasets: [],
     selectedMappingIndex: 0,
@@ -18,7 +13,6 @@
     result: null
   };
 
-  // DOM 节点缓存
   const dom = {
     fileInput: document.getElementById('fileInput'),
     dropzone: document.getElementById('dropzone'),
@@ -111,9 +105,7 @@
     };
   }
 
-  /**
-   * 自动检测字节数组编码（优先 UTF-8 严格解码，失败则自动回退 GBK 防止中文表格乱码）
-   */
+  // 先严格按 UTF-8 解码，遇到无效字节再尝试 GBK。
   function decodeTextBuffer(buffer) {
     try {
       const utf8Text = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
@@ -121,7 +113,7 @@
     } catch (e) {
       try {
         const gbkText = new TextDecoder('gbk').decode(buffer);
-        return { text: gbkText, encoding: 'GBK（已自动转码）' };
+        return { text: gbkText, encoding: 'GBK' };
       } catch (err) {
         const fallback = new TextDecoder('utf-8').decode(buffer);
         return { text: fallback, encoding: 'UTF-8（容错模式）' };
@@ -129,9 +121,6 @@
     }
   }
 
-  /**
-   * 读取单个上传文件（支持 CSV/TSV 与 Excel .xlsx/.xls）
-   */
   function readUploadedFile(file) {
     return new Promise(function (resolve, reject) {
       const ext = (file.name.split('.').pop() || '').toLowerCase();
@@ -146,7 +135,7 @@
           const buffer = evt.target.result;
           if (ext === 'xlsx' || ext === 'xls') {
             if (typeof window.XLSX === 'undefined') {
-              reject(new Error('当前处于离线环境，无法解析 .xlsx 文件；请在 Excel 中另存为 .csv 后导入。'));
+              reject(new Error('Excel 组件未加载。请联网刷新，或将文件另存为 CSV 后导入。'));
               return;
             }
             const workbook = window.XLSX.read(buffer, { type: 'array' });
@@ -182,7 +171,7 @@
           errorMsgs.push('「' + files[i].name + '」没有检测到有效数据行');
           continue;
         }
-        // 同名文件覆盖，便于运营修正源表后重新导入核验
+        // 重新导入同名文件时替换原表，保持原来的去重顺序。
         const existingIdx = state.datasets.findIndex(function (d) {
           return d.fileName === ds.fileName;
         });
@@ -206,7 +195,7 @@
     if (errorMsgs.length > 0) {
       showToast(errorMsgs.join('；'), true);
     } else if (addedCount > 0) {
-      showToast('已导入 ' + addedCount + ' 份订单表并完成自动清洗与对账。', false);
+      showToast('已导入 ' + addedCount + ' 份订单表。', false);
     }
   }
 
@@ -221,7 +210,7 @@
     state.validChannel = '';
     dom.validSearchInput.value = '';
     recomputeAndRender();
-    showToast('已载入淘宝 + 抖音双平台共 26 条模拟脏数据，可切换右侧标签查看清洗与对账明细。', false);
+    showToast('已载入淘宝和抖音的示例订单。', false);
   }
 
   function resetAll() {
@@ -234,7 +223,7 @@
     dom.fileInput.value = '';
     dom.validSearchInput.value = '';
     recomputeAndRender();
-    showToast('已清空全部已导入数据。', false);
+    showToast('已清空订单。', false);
   }
 
   function recomputeAndRender() {
@@ -290,7 +279,7 @@
     if (state.datasets.length === 0) {
       dom.mappingFileSelect.disabled = true;
       dom.mappingFileSelect.innerHTML = '<option value="">暂无文件</option>';
-      dom.mappingContainer.innerHTML = '<div class="rail-empty">导入表格后显示列映射关系</div>';
+      dom.mappingContainer.innerHTML = '<div class="rail-empty">导入后可选择对应列</div>';
       return;
     }
 
@@ -314,7 +303,7 @@
         const mappedHeader = currentDs.mapping[fieldKey] || '';
         const isMissingRequired = requiredKeys.indexOf(fieldKey) !== -1 && !mappedHeader;
 
-        const options = ['<option value="">（不映射 / 留空）</option>']
+        const options = ['<option value="">（不使用）</option>']
           .concat(
             currentDs.headers.map(function (header) {
               const sel = header === mappedHeader ? ' selected' : '';
@@ -343,7 +332,7 @@
     const m = res.metrics;
 
     dom.reconcileBar.classList.toggle('is-failed', !rec.passed);
-    dom.reconcileSeal.textContent = rec.passed ? '对账通过' : '对账异常';
+    dom.reconcileSeal.textContent = rec.passed ? '汇总一致' : '汇总不符';
 
     dom.reconcileRowFormula.textContent =
       '原始 ' + rec.totalInputRows + ' 行 = 有效 ' + rec.validCount +
@@ -363,7 +352,7 @@
     dom.kpiRefundCountSub.textContent = '共 ' + m.refundedCount + ' 单未计入实收';
     dom.kpiAnomalyCount.textContent = String(m.anomalyCount);
     dom.kpiAnomalySub.textContent =
-      '格式异常 ' + m.invalidCount + ' / 重复 ' + m.duplicateCount + ' / 规则剔除 ' + m.excludedCount;
+      '格式异常 ' + m.invalidCount + ' / 重复 ' + m.duplicateCount + ' / 按规则排除 ' + m.excludedCount;
 
     dom.tabValidBadge.textContent = String(m.validOrderCount);
     dom.tabAnomalyBadge.textContent = String(m.anomalyCount);
@@ -417,7 +406,7 @@
     dom.productSummaryTable.innerHTML = buildSummaryTableHtml(s.byProduct.slice(0, 10), '商品名称');
 
     if (s.byDate.length === 0) {
-      dom.dailyTrendChart.innerHTML = '<div class="empty-table-msg">暂无可绘制的日期统计数据</div>';
+      dom.dailyTrendChart.innerHTML = '<div class="empty-table-msg">暂无日期数据</div>';
       return;
     }
 
@@ -502,7 +491,7 @@
           '<th class="num-col">数量</th>' +
           '<th class="num-col">实付金额</th>' +
           '<th>状态</th>' +
-          '<th>源表定位</th>' +
+          '<th>来源</th>' +
         '</tr></thead>' +
         '<tbody>' + rowsHtml + '</tbody>' +
       '</table>';
@@ -538,10 +527,10 @@
       ? anomalies
       : anomalies.filter(function (a) { return a.issueType === state.anomalyFilter; });
 
-    dom.anomalyFilterSummary.textContent = '共 ' + filtered.length + ' 条记录需运营核查或知悉';
+    dom.anomalyFilterSummary.textContent = '共 ' + filtered.length + ' 条记录';
 
     if (filtered.length === 0) {
-      dom.anomaliesTable.innerHTML = '<div class="empty-table-msg">当前规则下无拦截或剔除记录</div>';
+      dom.anomaliesTable.innerHTML = '<div class="empty-table-msg">没有未计入的订单</div>';
       return;
     }
 
@@ -567,12 +556,12 @@
     dom.anomaliesTable.innerHTML =
       '<table class="data-table">' +
         '<thead><tr>' +
-          '<th>拦截类别</th>' +
-          '<th>源表定位</th>' +
+          '<th>类别</th>' +
+          '<th>来源</th>' +
           '<th>原始订单号</th>' +
           '<th>商品名称</th>' +
           '<th class="num-col">原始金额</th>' +
-          '<th>拦截原因与处理建议</th>' +
+          '<th>未计入原因</th>' +
         '</tr></thead>' +
         '<tbody>' + rowsHtml + '</tbody>' +
       '</table>';
@@ -593,7 +582,6 @@
       .join('');
   }
 
-  // 文件下载辅助函数
   function downloadBlob(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -628,7 +616,7 @@
   }
 
   function buildAnomalyExportMatrix(res) {
-    const headers = ['拦截类别', '来源文件', '原表行号', '原始订单号', '原始日期', '商品名称', '原始金额', '订单状态', '异常原因'];
+    const headers = ['类别', '来源文件', '原表行号', '原始订单号', '原始日期', '商品名称', '原始金额', '订单状态', '异常原因'];
     const rows = res.anomalies.map(function (a) {
       return [a.issueType, a.sourceFile, a.sourceRow, a.orderId, a.rawDate, a.productName, a.rawAmount, a.status, a.reason];
     });
@@ -640,7 +628,7 @@
     const data = buildValidExportMatrix(state.result);
     const csv = P.toCSVString(data.headers, data.rows);
     downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), '清洗后有效订单明细_' + getTimestampTag() + '.csv');
-    showToast('已导出清洗后有效订单明细（UTF-8 BOM 编码，Excel/WPS 打开无乱码）。', false);
+    showToast('已导出有效订单明细（CSV）。', false);
   }
 
   function exportAnomalyCsv() {
@@ -648,7 +636,7 @@
     const data = buildAnomalyExportMatrix(state.result);
     const csv = P.toCSVString(data.headers, data.rows);
     downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), '异常单据核查清单_' + getTimestampTag() + '.csv');
-    showToast('已导出异常单据核查清单，可按原表行号回查修正。', false);
+    showToast('已导出异常清单（CSV）。', false);
   }
 
   function exportFullWorkbook() {
@@ -660,15 +648,15 @@
     const overviewRows = [
       ['指标名称', '统计数值', '核对说明'],
       ['原始导入总行数', m.totalInputRows, '所有导入表格的数据行之和'],
-      ['有效成交单数', m.validOrderCount, '通过全部校验与业务规则的订单'],
+      ['有效成交单数', m.validOrderCount, '计入实收的订单'],
       ['有效成交总件数', m.validQuantity, '有效订单商品件数合计'],
-      ['有效实付总额（元）', m.validAmount, '内部按分累计，杜绝浮点误差'],
+      ['有效实付总额（元）', m.validAmount, '按分累计后换算为元'],
       ['平均客单价（元）', m.avgOrderValue, '有效实付总额 / 有效成交单数'],
-      ['已分离退款/取消单数', m.refundedCount, '不计入有效实收'],
-      ['已分离退款/取消总额（元）', m.refundedAmount, '供售后复盘参考'],
-      ['重复拦截行数', m.duplicateCount, '保留首条记录'],
-      ['格式异常拦截行数', m.invalidCount, '缺单号/非法金额/非法日期/异常数量'],
-      ['交付前数据守恒核验', rec.passed ? '通过' : '异常', '原始行数 = 有效 + 重复 + 退款测试 + 格式异常']
+      ['退款/取消单数', m.refundedCount, '不计入有效实收'],
+      ['退款/取消总额（元）', m.refundedAmount, '按订单全额统计'],
+      ['重复行数', m.duplicateCount, '保留首条记录'],
+      ['格式错误行数', m.invalidCount, '缺单号/非法金额/非法日期/异常数量'],
+      ['汇总核对', rec.passed ? '通过' : '异常', '核对记录行数及明细与汇总金额']
     ];
 
     const summaryRows = [
@@ -687,7 +675,6 @@
     const validData = buildValidExportMatrix(res);
     const anomalyData = buildAnomalyExportMatrix(res);
 
-    // 在线加载 SheetJS 时，直接生成标准多工作表 .xlsx 文件
     if (typeof window.XLSX !== 'undefined') {
       const wb = window.XLSX.utils.book_new();
       window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(overviewRows), '对账概览');
@@ -695,17 +682,16 @@
       window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet([validData.headers].concat(validData.rows)), '清洗后有效明细');
       window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet([anomalyData.headers].concat(anomalyData.rows)), '异常核查清单');
       window.XLSX.writeFile(wb, '电商运营对账汇总报表_' + getTimestampTag() + '.xlsx');
-      showToast('已导出 4 工作表完整 Excel 报表（.xlsx）。', false);
+      showToast('已导出 Excel 报表，共 4 张工作表。', false);
       return;
     }
 
-    // 离线降级：导出汇总 CSV（零依赖不报错）
+    // SheetJS 未加载时只导出汇总表。
     const fallbackCsv = P.toCSVString(summaryRows[0], summaryRows.slice(1));
     downloadBlob(new Blob([fallbackCsv], { type: 'text/csv;charset=utf-8;' }), '电商运营汇总报表_' + getTimestampTag() + '.csv');
-    showToast('当前处于离线模式，已自动降级导出 UTF-8 BOM 汇总 CSV 报表。', false);
+    showToast('Excel 组件未加载，已改用 CSV 导出汇总表。', false);
   }
 
-  // 事件绑定
   function bindEvents() {
     dom.fileInput.addEventListener('change', function (e) {
       handleFiles(e.target.files);
@@ -763,7 +749,6 @@
     dom.btnExportValidCsv.addEventListener('click', exportValidCsv);
     dom.btnExportAnomalyCsv.addEventListener('click', exportAnomalyCsv);
 
-    // 视图标签页切换
     document.querySelectorAll('.tab-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {
         const target = btn.getAttribute('data-tab');
@@ -779,7 +764,6 @@
       });
     });
 
-    // 有效明细搜索与筛选
     dom.validSearchInput.addEventListener('input', function (e) {
       state.validSearch = e.target.value;
       if (state.result) renderValidTab();
@@ -790,7 +774,6 @@
       if (state.result) renderValidTab();
     });
 
-    // 异常类型筛选
     dom.anomalyFilterPills.addEventListener('click', function (e) {
       const btn = e.target.closest('[data-anomaly-type]');
       if (!btn) return;
