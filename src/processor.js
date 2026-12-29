@@ -1,7 +1,7 @@
 /**
  * 电商订单批量清洗、对账与汇总核心引擎 (src/processor.js)
  *
- * 设计说明（面向有 C 语言基础的同学）：
+ * 设计说明：
  * - 整个模块采用“纯函数”思路：输入原始表格文本或二维数组，输出清洗结果、汇总报表、异常清单和运行日志。
  * - 同时兼容浏览器（挂载到 window.OrderProcessor）和 Node.js（module.exports），
  *   因此同一份代码既能在网页里直接跑，也能在命令行用 `node tests/processor.test.js` 做自动化测试。
